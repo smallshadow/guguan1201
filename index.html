@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="谷關工房的互動 3D 模型、拆頂總覽和隔間視圖">
+  <title>谷關工房｜3D 模型</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./viewer.js" type="module"></script>
+</head>
+<body>
+  <header>
+    <h1>谷關工房 <small>3D 模型</small></h1>
+    <div class="controls">
+      <label for="scene">場景</label>
+      <select id="scene" disabled aria-label="場景"><option>載入中</option></select>
+      <button id="transparent" disabled aria-pressed="false">透明模型</button>
+      <button id="reset" disabled>重設視角</button>
+    </div>
+  </header>
+  <main aria-label="互動模型">
+    <canvas tabindex="0" aria-label="3D 模型。方向鍵旋轉，Shift 加方向鍵平移，加減鍵縮放，Home 重設視角。"></canvas>
+    <p id="status" role="status">正在載入模型…</p>
+    <aside aria-label="滑鼠與觸控操作">
+      <span>拖曳旋轉</span><span>右鍵拖曳平移</span><span>滾輪或雙指縮放</span>
+    </aside>
+  </main>
+</body>
+</html>

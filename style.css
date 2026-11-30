@@ -1,0 +1,48 @@
+:root {
+  font-family: "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
+  color-scheme: light;
+  color: #213235;
+  background: #e8efee;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+header {
+  z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between;
+  align-items: center; gap: 12px 28px; padding: 14px clamp(14px, 3vw, 38px);
+  background: #fcfdfb; border-bottom: 1px solid #cbd8d5;
+}
+h1 { margin: 0; font-size: 1.25rem; }
+h1 small { margin-left: .36em; font-size: .7em; font-weight: 500; color: #51676a; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+label { font-size: .86rem; }
+select, button {
+  font: inherit; font-size: .9rem; color: inherit; min-height: 42px;
+  border: 1px solid #bdcdca; border-radius: 8px; background: #fff; padding: 0 11px;
+}
+select { max-width: 100%; }
+button { cursor: pointer; }
+button[aria-pressed="true"] { background: #245e60; color: #fff; border-color: #245e60; }
+:focus-visible { outline: 3px solid #287d80; outline-offset: 2px; }
+main {
+  flex: 1; min-height: 0; position: relative; isolation: isolate;
+  background: radial-gradient(ellipse at 51% 46%, #f4f8f6, #d8e4e2);
+}
+canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+canvas:focus-visible { outline-offset: -4px; }
+#status {
+  position: absolute; margin: 0; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: max-content; max-width: 90%; background: #fcfdfb; border-radius: 8px; padding: 12px 18px;
+}
+aside {
+  pointer-events: none; position: absolute; bottom: 15px; left: 15px; display: flex; flex-wrap: wrap;
+  gap: 6px 13px; padding: 8px 12px; border-radius: 8px;
+  background: #fcfdfbe8; color: #425c5e; font-size: .76rem;
+}
+@media (max-width: 550px) {
+  header { padding: 10px 12px; gap: 8px; }
+  .controls { width: 100%; }
+  .controls label { position: absolute; clip-path: inset(50%); }
+  select { flex: 1 1 100%; }
+  aside { bottom: 8px; left: 8px; }
+}
