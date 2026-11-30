@@ -21,34 +21,81 @@ const worldUp = [0, 0, 1];
 let model, program, uniforms, frame, camera, sceneIndex = 0, transparent = false;
 let materials, visibleBatches;
 let parallel = false;
+let meshVao, groundVao, shadowTarget, shadowsDirty = true;
+const sunlight = unit([-0.65, -0.85, 1.15]);
+const lightEye = add([0, 8, 0], scale(sunlight, 40));
+const lightView = lookAt(lightEye, [0, 8, 0], worldUp);
+const lightProjection = ortho(42, 42, 15, 65);
+const shadowResolution = 1536;
 const vertexSource = `#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
-uniform mat4 projection, view;
+uniform mat4 projection, view, sunView, sunProjection;
 out vec3 world;
 out vec2 texUV;
+out vec4 lightClip;
 void main() {
   world = position;
   texUV = uv;
+  lightClip = sunProjection * sunView * vec4(position, 1.0);
   gl_Position = projection * view * vec4(position, 1.0);
 }`;
 const fragmentSource = `#version 300 es
 precision highp float;
 in vec3 world;
 in vec2 texUV;
-uniform vec3 tint;
+in vec4 lightClip;
+uniform vec3 tint, lightDirection, eye;
 uniform float opacity;
-uniform bool hasTexture, ghost;
+uniform int pass;
+uniform bool hasTexture, ghost, shell, glass;
 uniform sampler2D image;
+uniform highp sampler2DShadow shadowMap;
 out vec4 pixel;
+float sunVisibility(float bias) {
+  vec3 p = lightClip.xyz / lightClip.w * 0.5 + 0.5;
+  if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) return 1.0;
+  vec2 stepUV = 1.4 / vec2(textureSize(shadowMap, 0));
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      sum += texture(shadowMap, vec3(p.xy + vec2(x, y) * stepUV, p.z - bias));
+    }
+  }
+  return sum / 9.0;
+}
 void main() {
-  vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
-  vec3 sun = normalize(vec3(-0.5, -0.65, 0.95));
-  float diffuse = 0.67 + 0.30 * max(dot(normal, sun), 0.0);
   vec4 texel = hasTexture ? texture(image, texUV) : vec4(tint, 1.0);
   if (texel.a < 0.15) discard;
-  vec3 color = ghost ? mix(texel.rgb, vec3(0.40, 0.65, 0.68), 0.51) : texel.rgb;
-  pixel = vec4(color * diffuse, texel.a * opacity);
+  if (pass == 1) return;
+  if (pass == 2) {
+    pixel = vec4(0.22, 0.27, 0.26, (1.0 - sunVisibility(0.001)) * 0.38);
+    return;
+  }
+  vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
+  vec3 viewDirection = normalize(eye - world);
+  float incidence = max(dot(normal, lightDirection), 0.0);
+  float shadow = sunVisibility(mix(0.00105, 0.00038, incidence));
+  vec3 color = texel.rgb;
+  bool metal = shell && !hasTexture && world.z > 2.7 && normal.z > 0.65
+    && tint.b > tint.r + 0.065;
+  if (metal) {
+    float fade = 1.0 - smoothstep(0.05, 0.19, fwidth(world.x));
+    float seam = smoothstep(0.91, 0.995, cos(world.x * 24.2)) * fade;
+    color *= 1.0 - seam * 0.18;
+  }
+  vec3 base = pow(color, vec3(2.2));
+  float sky = normal.z * 0.5 + 0.5;
+  vec3 ambient = mix(vec3(0.28, 0.25, 0.22), vec3(0.48, 0.54, 0.60), sky);
+  vec3 light = ambient + incidence * shadow * vec3(0.64, 0.54, 0.43);
+  float shine = pow(max(dot(normal, normalize(lightDirection + viewDirection)), 0.0), metal ? 32.0 : 17.0);
+  vec3 lit = pow(clamp(base * light + shine * shadow * (metal ? 0.17 : 0.025), 0.0, 1.0), vec3(1.0 / 2.2));
+  if (glass) {
+    float grazing = pow(1.0 - max(dot(normal, viewDirection), 0.0), 3.0);
+    lit = mix(lit, vec3(0.56, 0.68, 0.74), 0.24 + 0.44 * grazing);
+  }
+  if (ghost) lit = mix(lit, vec3(0.40, 0.65, 0.68), 0.51);
+  pixel = vec4(lit, texel.a * opacity);
 }`;
 
 function initGraphics(data) {
@@ -64,7 +111,27 @@ function initGraphics(data) {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  uniforms = Object.fromEntries(['projection', 'view', 'tint', 'opacity', 'hasTexture', 'ghost'].map(key => [key, gl.getUniformLocation(program, key)]));
+  uniforms = Object.fromEntries(['projection', 'view', 'sunProjection', 'sunView', 'lightDirection', 'eye', 'tint', 'opacity', 'hasTexture', 'ghost', 'shell', 'glass', 'pass', 'shadowMap'].map(key => [key, gl.getUniformLocation(program, key)]));
+  gl.uniformMatrix4fv(uniforms.sunProjection, false, lightProjection);
+  gl.uniformMatrix4fv(uniforms.sunView, false, lightView);
+  gl.uniform3fv(uniforms.lightDirection, sunlight);
+  gl.uniform1i(uniforms.shadowMap, 1);
+  meshVao = buildGeometry(data);
+  groundVao = buildGeometry(new Float32Array([
+    -25,-20,-0.17,0,0, 25,-20,-0.17,0,0, 25,34,-0.17,0,0,
+    -25,-20,-0.17,0,0, 25,34,-0.17,0,0, -25,34,-0.17,0,0
+  ]));
+  shadowTarget = makeShadowTarget();
+  gl.enable(gl.DEPTH_TEST);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  const fallback = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, fallback);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255,255,255,255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+}
+
+function buildGeometry(data) {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const buffer = gl.createBuffer();
@@ -74,14 +141,28 @@ function initGraphics(data) {
   gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
   gl.enableVertexAttribArray(0);
   gl.enableVertexAttribArray(1);
-  gl.enable(gl.DEPTH_TEST);
-  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  // Use a complete fallback sampler while textures load.
-  const fallback = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, fallback);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255,255,255,255]));
+  return vao;
+}
+
+function makeShadowTarget() {
+  const texture = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, shadowResolution, shadowResolution);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const framebuffer = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('無法建立陰影緩衝區。');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.activeTexture(gl.TEXTURE0);
+  return { framebuffer, texture };
 }
 
 function loadTexture(material) {
@@ -94,6 +175,7 @@ function loadTexture(material) {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     material.handle = texture;
+    shadowsDirty = true;
     requestDraw();
   };
   image.src = new URL(material.texture, assets).href;
@@ -106,20 +188,30 @@ function basis() {
 }
 
 function viewMatrix() {
-  const [x, y, z] = basis();
+  return lookAt(camera.eye, camera.target, camera.up);
+}
+
+function lookAt(eye, target, up) {
+  const z = unit(subtract(eye, target));
+  const x = unit(cross(up, z));
+  const y = cross(z, x);
   return [
     x[0], y[0], z[0], 0,
     x[1], y[1], z[1], 0,
     x[2], y[2], z[2], 0,
-    -dot(x, camera.eye), -dot(y, camera.eye), -dot(z, camera.eye), 1
+    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1
   ];
 }
 
+function ortho(width, height, near, far) {
+  return [2/width,0,0,0, 0,2/height,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1];
+}
+
 function projectionMatrix(aspect) {
-  const near = 0.10, far = 600;
+  const near = clamp(length(subtract(camera.eye, camera.target)) * 0.022, 0.1, 0.55), far = 600;
   if (!camera.perspective) {
     const h = camera.height * Math.max(1, (camera.aspect || 1.15) / aspect);
-    return [2/(h*aspect),0,0,0, 0,2/h,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1];
+    return ortho(h * aspect, h, near, far);
   }
   const tanY = verticalTangent(aspect);
   return [1/(tanY*aspect),0,0,0, 0,1/tanY,0,0, 0,0,-(far+near)/(far-near),-1, 0,0,-2*far*near/(far-near),0];
@@ -161,15 +253,20 @@ function draw() {
     canvas.width = width;
     canvas.height = height;
   }
+  if (shadowsDirty) updateShadows();
   gl.viewport(0, 0, width, height);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.uniformMatrix4fv(uniforms.projection, false, projectionMatrix(width / height));
   gl.uniformMatrix4fv(uniforms.view, false, viewMatrix());
+  gl.uniform3fv(uniforms.eye, camera.eye);
+  gl.bindVertexArray(meshVao);
   const drawBatch = (batch, material, ghost, opacity) => {
     gl.uniform3fv(uniforms.tint, material.color);
     gl.uniform1f(uniforms.opacity, opacity);
     gl.uniform1i(uniforms.hasTexture, Boolean(material.handle));
     gl.uniform1i(uniforms.ghost, ghost);
+    gl.uniform1i(uniforms.shell, batch.shell);
+    gl.uniform1i(uniforms.glass, !ghost && batch.shell && material.alpha < 0.995);
     if (material.handle) gl.bindTexture(gl.TEXTURE_2D, material.handle);
     gl.drawArrays(gl.TRIANGLES, batch.first, batch.count);
   };
@@ -182,11 +279,48 @@ function draw() {
   }
   gl.enable(gl.BLEND);
   gl.depthMask(false);
+  if (sceneIndex < 2) {
+    gl.bindVertexArray(groundVao);
+    gl.uniform1i(uniforms.pass, 2);
+    gl.uniform1i(uniforms.hasTexture, false);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.bindVertexArray(meshVao);
+    gl.uniform1i(uniforms.pass, 0);
+  }
   for (const [batch, material, ghost] of translucent) {
     drawBatch(batch, material, ghost, ghost ? Math.min(material.alpha, 0.115) : material.alpha);
   }
   gl.depthMask(true);
   gl.disable(gl.BLEND);
+}
+
+function updateShadows() {
+  shadowsDirty = false;
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget.framebuffer);
+  gl.viewport(0, 0, shadowResolution, shadowResolution);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(uniforms.projection, false, lightProjection);
+  gl.uniformMatrix4fv(uniforms.view, false, lightView);
+  gl.uniform1i(uniforms.pass, 1);
+  gl.bindVertexArray(meshVao);
+  gl.enable(gl.POLYGON_OFFSET_FILL);
+  gl.polygonOffset(1.3, 2);
+  for (const batch of visibleBatches) {
+    const material = materials.get(batch.material);
+    if ((transparent && batch.shell) || material.alpha < 0.85) continue;
+    gl.uniform1i(uniforms.hasTexture, Boolean(material.handle));
+    if (material.handle) gl.bindTexture(gl.TEXTURE_2D, material.handle);
+    gl.drawArrays(gl.TRIANGLES, batch.first, batch.count);
+  }
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.uniform1i(uniforms.pass, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, shadowTarget.texture);
+  gl.activeTexture(gl.TEXTURE0);
 }
 
 function requestDraw() {
@@ -202,6 +336,7 @@ function chooseScene(index) {
   camera = { ...source, eye: [...source.eye], target: [...target], up: [...source.up] };
   applyProjection(parallel, true);
   visibleBatches = model.batches.filter(batch => (batch.mask & (1 << sceneIndex)) !== 0);
+  shadowsDirty = true;
   requestDraw();
 }
 
@@ -286,6 +421,7 @@ projectionMode.addEventListener('click', () => {
 });
 toggle.addEventListener('click', () => {
   transparent = !transparent;
+  shadowsDirty = true;
   toggle.setAttribute('aria-pressed', String(transparent));
   requestDraw();
 });
