@@ -169,7 +169,10 @@ function requestDraw() {
 function chooseScene(index) {
   sceneIndex = index;
   const source = model.scenes[index];
-  camera = { ...source, eye: [...source.eye], target: [...source.target], up: [...source.up] };
+  // SketchUp's exterior camera target describes the viewing direction and
+  // can be far beyond the building. Use the overview's building center.
+  const target = index === 0 ? model.scenes[1].target : source.target;
+  camera = { ...source, eye: [...source.eye], target: [...target], up: [...source.up] };
   visibleBatches = model.batches.filter(batch => (batch.mask & (1 << sceneIndex)) !== 0);
   requestDraw();
 }
