@@ -2,6 +2,7 @@ const canvas = document.querySelector('canvas');
 const status = document.querySelector('#status');
 const select = document.querySelector('#scene');
 const toggle = document.querySelector('#transparent');
+const projectionMode = document.querySelector('#projection-mode');
 const reset = document.querySelector('#reset');
 const assets = new URL('./assets/', import.meta.url);
 const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
@@ -19,6 +20,7 @@ const worldUp = [0, 0, 1];
 
 let model, program, uniforms, frame, camera, sceneIndex = 0, transparent = false;
 let materials, visibleBatches;
+let parallel = false;
 const vertexSource = `#version 300 es
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
@@ -119,9 +121,34 @@ function projectionMatrix(aspect) {
     const h = camera.height * Math.max(1, (camera.aspect || 1.15) / aspect);
     return [2/(h*aspect),0,0,0, 0,2/h,0,0, 0,0,-2/(far-near),0, 0,0,-(far+near)/(far-near),1];
   }
-  const halfFovTangent = Math.tan(camera.fov * Math.PI / 360);
-  const tanY = camera.fovVertical ? halfFovTangent * Math.max(1, 1.05 / aspect) : halfFovTangent / aspect;
+  const tanY = verticalTangent(aspect);
   return [1/(tanY*aspect),0,0,0, 0,1/tanY,0,0, 0,0,-(far+near)/(far-near),-1, 0,0,-2*far*near/(far-near),0];
+}
+
+function verticalTangent(aspect) {
+  const tangent = Math.tan(camera.fov * Math.PI / 360);
+  const fitAspect = camera.aspect || 1.05;
+  return camera.fovVertical ? tangent * Math.max(1, fitAspect / aspect) : tangent / aspect;
+}
+
+function applyProjection(useParallel, isSceneEntry = false) {
+  if (camera.perspective === !useParallel) return;
+  const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+  const offset = subtract(camera.eye, camera.target);
+  const fit = Math.max(1, (camera.aspect || 1.15) / aspect);
+  if (useParallel) {
+    camera.height = 2 * length(offset) * verticalTangent(aspect) / fit;
+  } else {
+    if (!camera.fov) {
+      camera.fov = 32;
+      camera.fovVertical = true;
+    }
+    let distance = camera.height * fit / (2 * verticalTangent(aspect));
+    // Leave clearance for the walls above the room's saved target plane.
+    if (isSceneEntry) distance += 2.5;
+    camera.eye = add(camera.target, scale(unit(offset), distance));
+  }
+  camera.perspective = !useParallel;
 }
 
 function draw() {
@@ -173,6 +200,7 @@ function chooseScene(index) {
   // can be far beyond the building. Use the overview's building center.
   const target = index === 0 ? model.scenes[1].target : source.target;
   camera = { ...source, eye: [...source.eye], target: [...target], up: [...source.up] };
+  applyProjection(parallel, true);
   visibleBatches = model.batches.filter(batch => (batch.mask & (1 << sceneIndex)) !== 0);
   requestDraw();
 }
@@ -249,6 +277,13 @@ canvas.addEventListener('keydown', event => {
 });
 select.addEventListener('change', () => chooseScene(Number(select.value)));
 reset.addEventListener('click', () => chooseScene(sceneIndex));
+projectionMode.addEventListener('click', () => {
+  parallel = !parallel;
+  applyProjection(parallel);
+  projectionMode.textContent = parallel ? '投影：平行' : '投影：透視';
+  projectionMode.setAttribute('aria-pressed', String(parallel));
+  requestDraw();
+});
 toggle.addEventListener('click', () => {
   transparent = !transparent;
   toggle.setAttribute('aria-pressed', String(transparent));
@@ -274,7 +309,7 @@ async function load() {
   materials = new Map(model.materials.map(material => [material.id, material]));
   materials.forEach(loadTexture);
   select.replaceChildren(...model.scenes.map((scene, index) => new Option(scene.name, String(index))));
-  for (const control of [select, toggle, reset]) control.disabled = false;
+  for (const control of [select, projectionMode, toggle, reset]) control.disabled = false;
   chooseScene(0);
   status.hidden = true;
 }

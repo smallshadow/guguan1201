@@ -6,7 +6,7 @@
   <meta name="description" content="谷關工房的互動 3D 模型、拆頂總覽和隔間視圖">
   <title>谷關工房｜3D 模型</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./viewer.js" type="module"></script>
+  <script src="./viewer.js?v=projection" type="module"></script>
 </head>
 <body>
   <header>
@@ -14,6 +14,7 @@
     <div class="controls">
       <label for="scene">場景</label>
       <select id="scene" disabled aria-label="場景"><option>載入中</option></select>
+      <button id="projection-mode" disabled aria-label="平行投影" aria-pressed="false">投影：透視</button>
       <button id="transparent" disabled aria-pressed="false">透明模型</button>
       <button id="reset" disabled>重設視角</button>
     </div>
