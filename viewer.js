@@ -170,8 +170,12 @@ function addRoofDetail(material) {
   };
 }
 
+function modelSceneIndex(index) {
+  return index === 0 ? 1 : index;
+}
+
 function updateVisibility() {
-  const mask = 1 << sceneIndex;
+  const mask = 1 << modelSceneIndex(sceneIndex);
   for (const batch of batches) {
     const ghosted = transparent && batch.shell;
     batch.mesh.visible = Boolean(batch.mask & mask);
@@ -257,11 +261,8 @@ function applyProjection(useParallel, isSceneEntry = false) {
 
 function chooseScene(index) {
   sceneIndex = index;
-  const source = model.scenes[index];
-  // SketchUp's exterior camera target describes the viewing direction and
-  // can be far beyond the building. Use the overview's building center.
-  const target = index === 0 ? model.scenes[1].target : source.target;
-  camera = { ...source, eye: [...source.eye], target: [...target], up: [...source.up] };
+  const source = model.scenes[modelSceneIndex(index)];
+  camera = { ...source, eye: [...source.eye], target: [...source.target], up: [...source.up] };
   applyProjection(parallel, true);
   updateVisibility();
   requestDraw();
