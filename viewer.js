@@ -25,7 +25,7 @@ const unit = a => scale(a, 1 / (length(a) || 1));
 const clamp = (n, low, high) => Math.max(low, Math.min(high, n));
 
 let model, renderer, scene, renderCamera, ground, batches, frame, camera;
-let sceneIndex = 0, transparent = false, parallel = false;
+let sceneIndex = 1, transparent = false, parallel = false;
 
 function initGraphics(data) {
   renderer = new THREE.WebGLRenderer({canvas, alpha: true, antialias: true, powerPreference: 'high-performance'});
@@ -370,7 +370,8 @@ async function load() {
   initGraphics(vertices);
   select.replaceChildren(...model.scenes.map((scene, index) => new Option(scene.name, String(index))));
   for (const control of [select, projectionMode, toggle, reset]) control.disabled = false;
-  chooseScene(0);
+  select.value = String(sceneIndex);
+  chooseScene(sceneIndex);
   status.hidden = true;
 }
 
